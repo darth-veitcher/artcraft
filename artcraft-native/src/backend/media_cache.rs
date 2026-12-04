@@ -182,6 +182,17 @@ impl MediaCache {
 }
 
 async fn download(http: &reqwest::Client, url: &str, animated: bool) -> Option<Decoded> {
+  // A file of the curu library: read from the disk, never fetched.
+  if let Some(path) = url.strip_prefix("file://") {
+    let bytes = match tokio::fs::read(path).await {
+      Ok(bytes) => bytes,
+      Err(err) => {
+        warn!("Reading {path} failed: {err}");
+        return None;
+      },
+    };
+    return tokio::task::spawn_blocking(move || decode(&bytes).map(Decoded::Still)).await.ok().flatten();
+  }
   let response = match http.get(url).send().await.and_then(|r| r.error_for_status()) {
     Ok(response) => response,
     Err(err) => {

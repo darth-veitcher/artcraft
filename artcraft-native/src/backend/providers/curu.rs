@@ -10,6 +10,12 @@ use curu_client::{CuruClient, CuruError, JobState, RenderRequest};
 use log::warn;
 use serde_json::{Map, Value};
 
+use crate::feed::types::{FeedItem, MediaKind};
+use crate::models::ModelInfo;
+
+/// The families that the image page offers on curu, with their names, until curu serve lists
+/// them (`GET /families`).
+const FAMILIES: [(&str, &str); 2] = [("flux2", "FLUX.2 (curu)"), ("sdxl", "SDXL (curu)")];
 /// The prefix of a model id that names a curu family, for example `curu:flux2`.
 pub const MODEL_PREFIX: &str = "curu:";
 /// A token closer than this to its expiry is refreshed before use.
@@ -117,6 +123,24 @@ impl CuruLibrary {
     file.persist(&path).map_err(|err| err.error)?;
     Ok(path)
   }
+
+  /// The files of the library as image feed items, newest first.
+  pub fn items(&self) -> Vec<FeedItem> {
+    let Ok(entries) = std::fs::read_dir(&self.dir) else {
+      return Vec::new();
+    };
+    let mut items: Vec<FeedItem> = entries.filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().starts_with("blake3-v1-")).filter_map(|e| library_item(&e.path())).collect();
+    items.sort_by_key(|i| std::cmp::Reverse(i.created_at));
+    items
+  }
+}
+
+/// The image models of the curu families: one image for each job, with no references.
+pub fn curu_models() -> Vec<ModelInfo> {
+  FAMILIES
+    .iter()
+    .map(|(family, name)| ModelInfo { id: format!("{MODEL_PREFIX}{family}"), name: (*name).to_owned(), description: "Renders on your own GPUs through curu".to_owned(), creator: "curu".to_owned(), family: (*family).to_owned(), prompt_supported: true, batch_sizes: vec![1], batch_default: 1, ..Default::default() })
+    .collect()
 }
 
 /// Signs in to the curu stack in the system browser, on the redirect port that rauthy knows.
@@ -221,6 +245,14 @@ fn retry_or_fail(job_id: &str, err: CuruError) -> CuruPoll {
     },
     other => CuruPoll::Failed(format!("curu: {other}")),
   }
+}
+
+/// One library file as a feed item; its file name is its token.
+pub fn library_item(path: &Path) -> Option<FeedItem> {
+  let name = path.file_name()?.to_str()?;
+  let created_at = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+  let url = format!("file://{}", path.display());
+  Some(FeedItem { token: format!("{MODEL_PREFIX}{name}"), kind: MediaKind::Image, title: None, thumbnail: Some(url.clone()), full_url: url, created_at, model_id: None, prompt_token: None, batch_token: None, duration_secs: None, animated: None })
 }
 
 fn number(fields: &Map<String, Value>, key: &str) -> Option<u32> {

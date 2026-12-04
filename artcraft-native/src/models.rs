@@ -455,6 +455,8 @@ pub struct Catalog {
   pub video: Vec<ModelInfo>,
   pub audio: Vec<ModelInfo>,
   pub image_page: Vec<ModelInfo>,
+  /// The curu families, while someone is signed in to curu.
+  pub curu: Vec<ModelInfo>,
   pub video_page: Vec<ModelInfo>,
   /// The audio page's list: enabled, in the server's order.
   pub audio_page: Vec<ModelInfo>,
@@ -462,8 +464,20 @@ pub struct Catalog {
 
 impl Catalog {
   pub fn set_image(&mut self, models: Vec<ModelInfo>) {
-    self.image_page = image_page_models(&models);
     self.image = models;
+    self.refresh_image_page();
+  }
+
+  /// The curu families of the image page (none when nobody is signed in to curu).
+  pub fn set_curu(&mut self, models: Vec<ModelInfo>) {
+    self.curu = models;
+    self.refresh_image_page();
+  }
+
+  fn refresh_image_page(&mut self) {
+    let mut page = image_page_models(&self.image);
+    page.extend(self.curu.iter().cloned());
+    self.image_page = page;
   }
 
   pub fn set_video(&mut self, models: Vec<ModelInfo>) {
@@ -477,7 +491,7 @@ impl Catalog {
   }
 
   pub fn find(&self, id: &str) -> Option<&ModelInfo> {
-    self.image.iter().chain(&self.video).chain(&self.audio).find(|m| m.id == id)
+    self.image.iter().chain(&self.curu).chain(&self.video).chain(&self.audio).find(|m| m.id == id)
   }
 }
 

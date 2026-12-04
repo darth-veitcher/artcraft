@@ -229,6 +229,13 @@ impl FeedStore {
     items.into_iter().map(|i| i.token.clone()).collect()
   }
 
+  /// Items that live on this computer (the curu library); one that is already here is kept.
+  pub fn add_items(&mut self, items: Vec<FeedItem>) {
+    for item in items {
+      self.push_item(item);
+    }
+  }
+
   fn push_item(&mut self, item: FeedItem) {
     if !item.token.is_empty() && !self.items.iter().any(|i| i.token == item.token) {
       self.items.push(item);
