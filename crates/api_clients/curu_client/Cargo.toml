@@ -1,0 +1,24 @@
+[package]
+name = "curu_client"
+edition = "2021"
+version = "0.0.1"
+publish = false
+
+[lib]
+name = "curu_client"
+path = "src/lib.rs"
+
+[dependencies]
+log.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

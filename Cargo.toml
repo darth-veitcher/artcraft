@@ -7,6 +7,7 @@ members = [
   "crates/api_clients/artcraft/artcraft_api_defs",
   "crates/api_clients/artcraft/artcraft_client",
   "crates/api_clients/artcraft/artcraft_router",
+  "crates/api_clients/curu_client",
   "crates/api_clients/fal_client",
   "crates/api_clients/gmicloud_client",
   "crates/api_clients/grok_api_client",
@@ -62,6 +63,7 @@ cookie_store = { path = "crates/lib/cookie_store" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "16001e7210bee61db60c84fbe18c3c3e2ef4584f" }
 enums = { path = "crates/schema/public/enums" }
 errors = { path = "crates/lib/errors" }
+curu_client = { path = "crates/api_clients/curu_client" }
 fal_client = { path = "crates/api_clients/fal_client" }
 gmicloud_client = { path = "crates/api_clients/gmicloud_client" }
 file_to_base64_url = { path = "crates/lib/files/file_to_base64_url" }
