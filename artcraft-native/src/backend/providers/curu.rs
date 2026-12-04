@@ -414,6 +414,59 @@ mod tests {
     }
   }
 
+  mod family_tests {
+    use curu_client::Family;
+
+    use super::*;
+
+    #[test]
+    fn the_listed_image_families_become_models_and_a_video_family_is_left_out() {
+      let listed = vec![family("sdxl", Some(30)), family("wan22", None), family("flux2", Some(20))];
+
+      let models = family_models(&listed);
+
+      assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["curu:flux2", "curu:sdxl"], "image families only, in the order of the names");
+      assert!(models.iter().all(|m| m.batch_default == 1 && m.image_refs_max == 0));
+    }
+
+    #[test]
+    fn an_empty_list_is_no_models_not_the_fixed_list() {
+      assert!(family_models(&[]).is_empty(), "a stack that renders nothing offers nothing");
+    }
+
+    fn family(name: &str, steps: Option<u32>) -> Family {
+      Family { name: name.into(), roles: Vec::new(), width: None, height: None, steps }
+    }
+  }
+
+  mod local_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_library_file_can_be_deleted_and_a_file_outside_it_cannot() {
+      let dir = tempfile::tempdir().unwrap();
+      let library = CuruLibrary::in_data_root(dir.path());
+      let inside = library.save(HASH, Some("image/png"), b"x").unwrap();
+      let outside = dir.path().join("keep.png");
+      std::fs::write(&outside, b"y").unwrap();
+
+      assert!(library.delete(&outside).is_err());
+      assert!(outside.exists(), "a file outside the library stays");
+      library.delete(&inside).unwrap();
+      assert!(!inside.exists());
+    }
+
+    #[test]
+    fn a_feed_item_of_the_library_names_its_file() {
+      let dir = tempfile::tempdir().unwrap();
+      let path = CuruLibrary::in_data_root(dir.path()).save(HASH, Some("image/png"), b"x").unwrap();
+      let item = library_item(&path).unwrap();
+
+      assert_eq!(local_path(&item), Some(path));
+      assert_eq!(local_path(&FeedItem { full_url: "https://cdn/x.png".into(), ..item }), None, "a hosted file is not local");
+    }
+  }
+
   mod sign_in_tests {
     use curu_client::sign_in::TokenFile;
 

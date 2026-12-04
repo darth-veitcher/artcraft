@@ -134,3 +134,20 @@ fn an_address_that_is_not_http_or_https_is_refused() {
   assert!(matches!(CuruClient::new("file:///etc", TOKEN), Err(CuruError::BadAddress(_))));
   assert!(CuruClient::new("https://api.curu.localhost/", TOKEN).is_ok());
 }
+
+#[tokio::test]
+async fn the_family_list_gives_each_family_with_its_roles_and_defaults() {
+  let families = json!({ "families": [
+    { "name": "flux2", "roles": [], "width": null, "height": null, "steps": 20 },
+    { "name": "sdxl", "roles": ["mask"], "width": 1024, "height": 1024, "steps": null },
+  ] });
+  let fake = FakeCuru::start(vec![Reply::json(200, families)]).await;
+  let client = CuruClient::new(&fake.url(), TOKEN).unwrap();
+
+  let list = client.families().await.unwrap();
+
+  assert_eq!(fake.single().0.line, "GET /families");
+  assert_eq!(list.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["flux2", "sdxl"]);
+  assert_eq!((list[0].steps, list[0].width), (Some(20), None));
+  assert_eq!((list[1].roles.as_slice(), list[1].width, list[1].height), (["mask".to_owned()].as_slice(), Some(1024), Some(1024)));
+}
