@@ -259,3 +259,56 @@ fn physical_bounds(rect: Rect, pixels_per_point: f32) -> wry::Rect {
   let r = rect * pixels_per_point;
   wry::Rect { position: wry::dpi::PhysicalPosition::new(r.left().round() as i32, r.top().round() as i32).into(), size: wry::dpi::PhysicalSize::new(r.width().round().max(1.0) as u32, r.height().round().max(1.0) as u32).into() }
 }
+
+/// The curu row of the accounts section headlessly (egui_kittest).
+#[cfg(test)]
+mod tests {
+  use egui_kittest::Harness;
+  use egui_kittest::kittest::Queryable;
+
+  use super::*;
+
+  struct State {
+    view: AccountsView,
+    fal_key: String,
+    curu_domain: String,
+    actions: Vec<AccountAction>,
+    fonts_ready: bool,
+  }
+
+  #[test]
+  fn with_a_domain_the_curu_sign_in_button_asks_for_the_sign_in() {
+    let mut harness = build(None, "curu.example.com");
+    harness.get_by_label("Sign in").click();
+    harness.run();
+    assert_eq!(harness.state().actions, vec![AccountAction::SignInCuru]);
+  }
+
+  #[test]
+  fn a_curu_sign_in_shows_its_address_and_can_sign_out() {
+    let mut harness = build(Some("https://api.curu.example.com".into()), "");
+    assert!(harness.query_by_label("https://api.curu.example.com").is_some());
+    harness.get_by_label("Sign out").click();
+    harness.run();
+    assert_eq!(harness.state().actions, vec![AccountAction::SignOutCuru]);
+  }
+
+  fn build(curu: Option<String>, domain: &str) -> Harness<'static, State> {
+    let state = State { view: AccountsView { midjourney: None, fal_key_hint: None, curu }, fal_key: String::new(), curu_domain: domain.into(), actions: Vec::new(), fonts_ready: false };
+    let mut harness = Harness::builder().with_size(egui::vec2(800.0, 600.0)).build_ui_state(
+      |ui, s: &mut State| {
+        if !s.fonts_ready {
+          theme::apply(ui.ctx());
+          s.fonts_ready = true;
+          return;
+        }
+        if let Some(action) = accounts_section(ui, &s.view, &mut s.fal_key, &mut s.curu_domain) {
+          s.actions.push(action);
+        }
+      },
+      state,
+    );
+    harness.run();
+    harness
+  }
+}

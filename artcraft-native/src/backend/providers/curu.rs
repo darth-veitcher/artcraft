@@ -294,6 +294,59 @@ mod tests {
     }
   }
 
+  mod sign_in_tests {
+    use curu_client::sign_in::TokenFile;
+
+    use super::*;
+
+    #[test]
+    fn a_stack_domain_names_the_api_and_the_issuer() {
+      let urls = StackUrls::from_domain(" curu.example.com ").unwrap();
+      assert_eq!((urls.api_url.as_str(), urls.issuer.as_str()), ("https://api.curu.example.com", "https://auth.curu.example.com/auth/v1"));
+      assert!(StackUrls::from_domain("").is_err());
+      assert!(StackUrls::from_domain("https://curu.example.com/x").is_err(), "a domain is a name, not an address");
+    }
+
+    #[tokio::test]
+    async fn the_browser_sign_in_saves_the_tokens_of_the_stack() {
+      let issuer = Fake::start(vec![]).await;
+      let discovery = json!({ "authorization_endpoint": format!("{}/authorize", issuer.url()), "token_endpoint": format!("{}/token", issuer.url()) });
+      issuer.push(200, "application/json", discovery.to_string().into_bytes());
+      issuer.push(200, "application/json", json!({ "access_token": "at-1", "refresh_token": "rt-1", "expires_in": 600 }).to_string().into_bytes());
+      let urls = StackUrls { api_url: "https://api.curu.example.com".into(), issuer: issuer.url() };
+      let dir = tempfile::tempdir().unwrap();
+      let opened = Arc::new(Mutex::new(String::new()));
+
+      let seen = opened.clone();
+      sign_in_on(dir.path(), &urls, 0, move |url| {
+        *seen.lock().unwrap() = url.to_owned();
+        let url = url::Url::parse(url).unwrap();
+        let query: std::collections::HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let callback = format!("{}?code=code-1&state={}", query["redirect_uri"], query["state"]);
+        tokio::spawn(async move { reqwest::get(callback).await });
+      })
+      .await
+      .unwrap();
+
+      let saved = TokenFile::in_data_root(dir.path()).load().unwrap().unwrap();
+      assert_eq!((saved.api_url.as_str(), saved.issuer.as_str(), saved.access_token.as_str()), ("https://api.curu.example.com", urls.issuer.as_str(), "at-1"));
+      assert_eq!(saved.maybe_refresh_token.as_deref(), Some("rt-1"));
+      assert!(opened.lock().unwrap().contains("resource=https%3A%2F%2Fapi.curu.example.com"), "the token is for curu serve");
+      assert_eq!(issuer.lines(), vec!["GET /.well-known/openid-configuration".to_owned(), "POST /token".to_owned()]);
+    }
+
+    #[test]
+    fn sign_out_removes_the_tokens() {
+      let dir = tempfile::tempdir().unwrap();
+      let file = TokenFile::in_data_root(dir.path());
+      file.save(&curu_client::sign_in::StoredTokens { api_url: "a".into(), issuer: "i".into(), access_token: "t".into(), maybe_refresh_token: None, expires_at: 0 }).unwrap();
+      let account = CuruAccount::new(dir.path());
+      assert_eq!(account.api_url().as_deref(), Some("a"));
+      account.sign_out().unwrap();
+      assert!(account.api_url().is_none());
+    }
+  }
+
   mod account_tests {
     use curu_client::sign_in::{StoredTokens, TokenFile};
 
