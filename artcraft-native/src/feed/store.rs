@@ -290,6 +290,16 @@ mod tests {
   use crate::backend::providers::Provider;
   use crate::models::ModelInfo;
 
+  #[test]
+  fn local_items_join_the_feed_once() {
+    let item = FeedItem { token: "curu:a".into(), kind: MediaKind::Image, title: None, thumbnail: None, full_url: "file:///x/a.png".into(), created_at: 5, model_id: None, prompt_token: None, batch_token: None, duration_secs: None, animated: None };
+    let mut feed = FeedStore::default();
+    feed.add_items(vec![item.clone()]);
+    feed.add_items(vec![item]);
+    assert_eq!(feed.items.len(), 1);
+    assert!(feed.find("curu:a").is_some());
+  }
+
   fn catalog() -> Catalog {
     let mut c = Catalog::default();
     c.set_image(vec![ModelInfo { id: "nano_banana_pro".into(), name: "Nano Banana Pro".into(), prompt_supported: true, ..Default::default() }]);

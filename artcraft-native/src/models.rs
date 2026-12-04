@@ -598,6 +598,23 @@ mod tests {
     ModelInfo { id: id.to_owned(), name: display_name(id), family: family(id).to_owned(), batch_default: 1, ..Default::default() }
   }
 
+  mod curu {
+    use super::*;
+
+    #[test]
+    fn curu_models_join_the_image_page_whatever_the_order_of_the_loads() {
+      let curu = ModelInfo { id: "curu:flux2".into(), name: "FLUX.2 (curu)".into(), prompt_supported: true, batch_default: 1, ..Default::default() };
+      let mut catalog = Catalog::default();
+      catalog.set_curu(vec![curu.clone()]);
+      assert!(catalog.image_page.iter().any(|m| m.id == "curu:flux2"), "with no ArtCraft models");
+      catalog.set_image(vec![ModelInfo { prompt_supported: true, ..model("seedream_4") }]);
+      assert!(catalog.image_page.iter().any(|m| m.id == "curu:flux2") && catalog.image_page.iter().any(|m| m.id == "seedream_4"));
+      assert_eq!(catalog.find("curu:flux2").map(|m| m.name.as_str()), Some("FLUX.2 (curu)"));
+      catalog.set_curu(Vec::new());
+      assert!(!catalog.image_page.iter().any(|m| m.id == "curu:flux2"), "a sign-out takes them away");
+    }
+  }
+
   mod naming {
     use super::*;
 

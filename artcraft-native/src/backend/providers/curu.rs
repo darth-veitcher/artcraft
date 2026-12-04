@@ -350,6 +350,38 @@ mod tests {
     }
   }
 
+  mod model_tests {
+    use super::*;
+
+    #[test]
+    fn each_curu_model_names_its_family_and_renders_one_image_with_no_references() {
+      let models = curu_models();
+      assert!(!models.is_empty());
+      for model in &models {
+        assert!(model.id.starts_with(MODEL_PREFIX) && model.prompt_supported, "{}", model.id);
+        assert_eq!((model.batch_sizes.as_slice(), model.batch_default, model.image_refs_max), ([1].as_slice(), 1, 0));
+      }
+    }
+
+    #[test]
+    fn the_library_lists_its_files_as_image_feed_items_newest_first() {
+      let dir = tempfile::tempdir().unwrap();
+      let library = CuruLibrary::in_data_root(dir.path());
+      assert!(library.items().is_empty(), "no folder yet is an empty library");
+      let older = library.save(HASH, Some("image/png"), b"a").unwrap();
+      std::thread::sleep(std::time::Duration::from_millis(1100));
+      let newer = library.save(&HASH.replace('c', "d"), Some("image/png"), b"b").unwrap();
+
+      let items = library.items();
+
+      assert_eq!(items.len(), 2);
+      assert!(items[0].created_at >= items[1].created_at);
+      assert!(items[0].full_url.ends_with(newer.file_name().unwrap().to_str().unwrap()) && items[1].full_url.ends_with(older.file_name().unwrap().to_str().unwrap()));
+      assert!(items.iter().all(|i| i.kind == crate::feed::types::MediaKind::Image && i.full_url.starts_with("file://") && i.thumbnail.as_deref() == Some(i.full_url.as_str())));
+      assert_ne!(items[0].token, items[1].token);
+    }
+  }
+
   mod sign_in_tests {
     use curu_client::sign_in::TokenFile;
 
