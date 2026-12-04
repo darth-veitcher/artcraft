@@ -11,6 +11,7 @@ use crate::backend::audio::AudioPlayer;
 use crate::backend::media_cache::MediaCache;
 use crate::backend::wire::{Prompt, SessionUser};
 use crate::backend::providers::Provider;
+use crate::backend::providers::curu::StackUrls;
 use crate::backend::{Backend, Event, Modality, SHARE_URL_BASE};
 use crate::feed::grid::{RatioCache, ViewMode};
 use crate::feed::store::{FeedNotice, FeedStore};
@@ -109,6 +110,8 @@ pub struct ArtcraftApp {
   midjourney_login: Option<MidjourneyLogin>,
   /// The fal key being typed (setup dialog and Settings).
   fal_key_input: String,
+  /// The domain typed into the curu sign-in row of Settings.
+  curu_domain_input: String,
   preview: Option<String>,
   requests: Vec<AppRequest>,
   screenshot: Option<ScreenshotRequest>,
@@ -132,7 +135,7 @@ impl ArtcraftApp {
       backend.load_models(modality);
     }
     backend.refresh_session();
-    let mut app = Self { cache, player, toasts: Toasts::default(), catalog: Catalog::default(), user: None, credits: None, page: saved.page, enter_to_generate: saved.enter_to_generate, view_mode: saved.view_mode, autoplay: saved.autoplay, sidebar_open: saved.sidebar_open, image: CreateImagePage::new(saved.image), video: CreateVideoPage::new(saved.video), audio: CreateAudioPage::new(saved.audio), library: FeedStore::default(), ratios: RatioCache::default(), prompts: HashMap::new(), prompt_records: HashMap::new(), requested_prompts: HashSet::new(), pending_recreate: None, batch_kinds: HashMap::new(), lightbox: None, picker: None, login: None, characters_modal: None, characters: Vec::new(), pending_characters: Vec::new(), settings_open: false, provider_setup: None, midjourney_login: None, fal_key_input: String::new(), preview: None, requests: Vec::new(), screenshot: ScreenshotRequest::from_env(), next_poll: 0.0, next_credits: CREDITS_INTERVAL, models_retry_at: None, backend };
+    let mut app = Self { cache, player, toasts: Toasts::default(), catalog: Catalog::default(), user: None, credits: None, page: saved.page, enter_to_generate: saved.enter_to_generate, view_mode: saved.view_mode, autoplay: saved.autoplay, sidebar_open: saved.sidebar_open, image: CreateImagePage::new(saved.image), video: CreateVideoPage::new(saved.video), audio: CreateAudioPage::new(saved.audio), library: FeedStore::default(), ratios: RatioCache::default(), prompts: HashMap::new(), prompt_records: HashMap::new(), requested_prompts: HashSet::new(), pending_recreate: None, batch_kinds: HashMap::new(), lightbox: None, picker: None, login: None, characters_modal: None, characters: Vec::new(), pending_characters: Vec::new(), settings_open: false, provider_setup: None, midjourney_login: None, fal_key_input: String::new(), curu_domain_input: std::env::var("CURU_STACK_DOMAIN").unwrap_or_default(), preview: None, requests: Vec::new(), screenshot: ScreenshotRequest::from_env(), next_poll: 0.0, next_credits: CREDITS_INTERVAL, models_retry_at: None, backend };
     app.restore_provider_jobs();
     // Diagnostics: `ARTCRAFT_OPEN=settings` or `midjourney-login` opens that dialog at launch.
     match std::env::var("ARTCRAFT_OPEN").as_deref() {
@@ -757,8 +760,8 @@ impl ArtcraftApp {
     if self.settings_open && self.midjourney_login.is_none() {
       let username = self.user.as_ref().map(|u| u.username.clone());
       let accounts = self.backend.accounts();
-      let view = AccountsView { midjourney: accounts.midjourney_account(), fal_key_hint: accounts.fal_key_hint() };
-      match settings_dialog(ctx, &mut self.enter_to_generate, username.as_deref(), self.credits, &view, &mut self.fal_key_input, self.backend.data_root()) {
+      let view = AccountsView { midjourney: accounts.midjourney_account(), fal_key_hint: accounts.fal_key_hint(), curu: accounts.curu.api_url() };
+      match settings_dialog(ctx, &mut self.enter_to_generate, username.as_deref(), self.credits, &view, &mut self.fal_key_input, &mut self.curu_domain_input, self.backend.data_root()) {
         Some(SettingsAction::Close) => self.settings_open = false,
         Some(SettingsAction::SignOut) => {
           self.settings_open = false;
@@ -831,6 +834,18 @@ impl ArtcraftApp {
       AccountAction::RemoveFalKey => {
         if let Err(err) = self.backend.accounts().clear_fal_key() {
           self.toasts.error(format!("Failed to clear provider credential: {err}"));
+        }
+      },
+      AccountAction::SignInCuru => match StackUrls::from_domain(&self.curu_domain_input) {
+        Ok(urls) => {
+          self.toasts.success("Continue the curu sign-in in your browser");
+          self.backend.sign_in_curu(urls);
+        },
+        Err(err) => self.toasts.error(err),
+      },
+      AccountAction::SignOutCuru => {
+        if let Err(err) = self.backend.accounts().curu.sign_out() {
+          self.toasts.error(format!("Couldn't sign out of curu: {err}"));
         }
       },
     }

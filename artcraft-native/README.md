@@ -34,7 +34,7 @@ The workspace's default member is the Tauri app, so pass `-p artcraft_native`.
 | `backend::session` | Credentials: own file, Tauri cookie import, env config                         |
 | `backend::media_cache` | Thumbnails and previews: downloaded and decoded off-thread, evicted when unused |
 | `backend::audio`   | One clip at a time: reference previews, feed tracks (pause, seek, volume), waveforms |
-| `backend::providers` | Midjourney and fal: accounts, submitting, and a worker that finishes jobs into the library |
+| `backend::providers` | Midjourney, fal and curu: accounts, submitting, and a worker that finishes jobs |
 | `models`           | Model catalog from OmniGen listings, plus names, families and limits           |
 | `prompt_box`       | The shared prompt box: editor, reference deck, keyframes, pickers, model selector |
 | `pages`            | Create Image, Video and Audio, Home, Library, and the shared page shell        |
@@ -59,6 +59,11 @@ How the backend works:
   (`~/Artcraft/credentials`), so connecting in either app works in both. Those jobs are tracked in
   `~/Artcraft/state/native_provider_jobs.json` and their results uploaded into your library, resuming
   after a restart.
+- **curu.** Images can also run on your own GPUs through a curu stack. In Settings, type the domain
+  of the stack (for example `curu.example.com`) and select Sign in. The sign-in opens in your
+  browser and returns to the app on port 6481. The app keeps the tokens in
+  `~/Artcraft/credentials/curu.toml`. curu needs no ArtCraft account. Its results go to
+  `~/Artcraft/curu-library/`, never to the hosted library. `CURU_STACK_DOMAIN` fills in the domain.
 
 ## Prompt box parity
 

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use curu_client::sign_in::{TokenFile, discover, refresh};
+use curu_client::sign_in::{Pkce, REDIRECT_PATH, REDIRECT_PORT, StoredTokens, TokenFile, authorize_url, discover, exchange_code, refresh, wait_for_code_on};
 use curu_client::{CuruClient, CuruError, JobState, RenderRequest};
 use log::warn;
 use serde_json::{Map, Value};
@@ -15,6 +15,8 @@ pub const MODEL_PREFIX: &str = "curu:";
 /// A token closer than this to its expiry is refreshed before use.
 const REFRESH_MARGIN_SECS: i64 = 60;
 const CONTENT_HASH_PREFIX: &str = "blake3:v1:";
+/// How long the browser sign-in may take.
+const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// What one look at a curu job found.
 #[derive(Debug)]
@@ -25,6 +27,13 @@ pub enum CuruPoll {
   Done(Vec<PathBuf>),
   /// Finished with no result, with curu's reason.
   Failed(String),
+}
+
+/// The public addresses of one curu stack: curu serve and its rauthy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StackUrls {
+  pub api_url: String,
+  pub issuer: String,
 }
 
 /// The curu sign-in that the app keeps in its data root.
@@ -63,6 +72,28 @@ impl CuruAccount {
     }
     CuruClient::new(&stored.api_url, &stored.access_token).map(Some).map_err(|err| err.to_string())
   }
+
+  /// The address of curu serve of the saved sign-in, or `None` with no sign-in.
+  pub fn api_url(&self) -> Option<String> {
+    self.file.load().ok().flatten().map(|stored| stored.api_url)
+  }
+
+  pub fn sign_out(&self) -> Result<(), String> {
+    self.file.clear().map_err(|err| err.to_string())
+  }
+}
+
+impl StackUrls {
+  /// The addresses of the stack at `domain`, as curu-stack's edge names them:
+  /// `api.<domain>` and `auth.<domain>`.
+  pub fn from_domain(domain: &str) -> Result<Self, String> {
+    let domain = domain.trim();
+    let valid = !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    if !valid {
+      return Err(format!("Not a domain: {domain}. Give a name such as curu.example.com."));
+    }
+    Ok(Self { api_url: format!("https://api.{domain}"), issuer: format!("https://auth.{domain}/auth/v1") })
+  }
 }
 
 impl CuruLibrary {
@@ -86,6 +117,31 @@ impl CuruLibrary {
     file.persist(&path).map_err(|err| err.error)?;
     Ok(path)
   }
+}
+
+/// Signs in to the curu stack in the system browser, on the redirect port that rauthy knows.
+pub async fn sign_in(data_root: &Path, urls: &StackUrls) -> Result<(), String> {
+  sign_in_on(data_root, urls, REDIRECT_PORT, |url| {
+    if let Err(err) = open::that(url) {
+      warn!("Couldn't open the browser for the curu sign-in: {err}");
+    }
+  })
+  .await
+}
+
+/// The sign-in with PKCE (RFC 7636) and a loopback redirect (RFC 8252) on `port`; `open` shows
+/// the authorization page. The token is for curu serve only (RFC 8707).
+pub async fn sign_in_on(data_root: &Path, urls: &StackUrls, port: u16, open: impl FnOnce(&str)) -> Result<(), String> {
+  let endpoints = discover(&urls.issuer).await.map_err(|err| err.to_string())?;
+  let pkce = Pkce::new();
+  let (port, code) = wait_for_code_on(port, &pkce.state, SIGN_IN_TIMEOUT).await.map_err(|err| err.to_string())?;
+  let redirect_uri = format!("http://127.0.0.1:{port}{REDIRECT_PATH}");
+  let url = authorize_url(&endpoints.authorization_endpoint, &redirect_uri, &pkce, &urls.api_url).map_err(|err| err.to_string())?;
+  open(url.as_str());
+  let code = code.await.map_err(|_| "The curu sign-in stopped".to_owned())?.map_err(|err| err.to_string())?;
+  let tokens = exchange_code(&endpoints.token_endpoint, &code, &pkce.verifier, &redirect_uri, &urls.api_url).await.map_err(|err| err.to_string())?;
+  let stored = StoredTokens { api_url: urls.api_url.clone(), issuer: urls.issuer.clone(), access_token: tokens.access_token, maybe_refresh_token: tokens.maybe_refresh_token, expires_at: tokens.expires_at };
+  TokenFile::in_data_root(data_root).save(&stored).map_err(|err| err.to_string())
 }
 
 /// The render request of the page fields. Only values that the page gives go to curu; the

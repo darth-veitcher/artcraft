@@ -80,6 +80,8 @@ pub struct AccountsView {
   pub midjourney: Option<String>,
   /// The saved fal key, masked.
   pub fal_key_hint: Option<String>,
+  /// The address of curu serve, when someone signed in to curu.
+  pub curu: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -88,10 +90,13 @@ pub enum AccountAction {
   DisconnectMidjourney,
   SaveFalKey,
   RemoveFalKey,
+  /// Sign in to the curu stack at the typed domain, in the system browser.
+  SignInCuru,
+  SignOutCuru,
 }
 
 /// The provider accounts in Settings (`MidjourneyAccountBlock`, plus the fal key).
-pub fn accounts_section(ui: &mut Ui, view: &AccountsView, fal_key: &mut String) -> Option<AccountAction> {
+pub fn accounts_section(ui: &mut Ui, view: &AccountsView, fal_key: &mut String, curu_domain: &mut String) -> Option<AccountAction> {
   let mut action = None;
   let detail = match view.midjourney.as_deref() {
     Some("") => "Connected",
@@ -122,7 +127,28 @@ pub fn accounts_section(ui: &mut Ui, view: &AccountsView, fal_key: &mut String) 
       });
     },
   }
+  ui.add_space(10.0);
+  if let Some(curu) = curu_section(ui, view.curu.as_deref(), curu_domain) {
+    action = Some(curu);
+  }
   action
+}
+
+/// The curu sign-in: the domain of a curu stack, signed in through the system browser.
+fn curu_section(ui: &mut Ui, signed_in: Option<&str>, domain: &mut String) -> Option<AccountAction> {
+  if let Some(api_url) = signed_in {
+    let out = account_row(ui, "curu", api_url, |ui| widgets::button(ui, None, "Sign out", widgets::Kind::Danger, 0.0, theme::CONTROL_H).clicked());
+    return out.then_some(AccountAction::SignOutCuru);
+  }
+  account_row(ui, "curu", "Not signed in", |_| false);
+  ui.add_space(6.0);
+  ui.horizontal(|ui| {
+    let button_w = 90.0;
+    ui.allocate_ui(vec2(ui.available_width() - button_w - 8.0, theme::CONTROL_H), |ui| text_field(ui, domain, false, "Domain of your curu stack, for example curu.example.com"));
+    let enabled = !domain.trim().is_empty();
+    ui.add_enabled_ui(enabled, |ui| widgets::button(ui, None, "Sign in", widgets::Kind::Secondary, button_w, theme::CONTROL_H)).inner.clicked().then_some(AccountAction::SignInCuru)
+  })
+  .inner
 }
 
 /// A mono label over a detail line, with its button at the right. Returns the button's click.
