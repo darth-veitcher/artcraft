@@ -52,7 +52,9 @@ impl FakeCuru {
     tokio::spawn(async move {
       let mut replies = replies.into_iter();
       while let Ok((mut socket, _)) = listener.accept().await {
-        let Some(request) = read_request(&mut socket).await else { continue };
+        let Some(request) = read_request(&mut socket).await else {
+          continue;
+        };
         log.lock().unwrap().push(request);
         let reply = replies.next().unwrap_or(Reply::json(500, serde_json::json!({ "detail": "no scripted reply" })));
         let head = format!("HTTP/1.1 {} X\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", reply.status, reply.content_type, reply.body.len());
