@@ -155,8 +155,11 @@ impl ArtcraftApp {
 
   fn refresh_curu(&mut self) {
     let accounts = self.backend.accounts();
-    let signed_in = accounts.curu.api_url().is_some();
-    self.catalog.set_curu(if signed_in { curu::curu_models() } else { Vec::new() });
+    if accounts.curu.api_url().is_some() {
+      self.backend.load_curu_models();
+    } else {
+      self.catalog.set_curu(Vec::new());
+    }
     // The library is on this computer: it shows with or without a sign-in.
     self.image.feed.add_items(accounts.curu_library.items());
   }
@@ -346,6 +349,7 @@ impl ArtcraftApp {
         self.batch_kinds.insert(job_id.clone(), MediaKind::Image);
         self.backend.load_batch(job_id, batch_token);
       },
+      Event::CuruModels(models) => self.catalog.set_curu(models),
       Event::CuruJobFinished { job_id, files } => {
         self.image.feed.add_items(files.iter().filter_map(|f| curu::library_item(f)).collect());
         if self.image.feed.finish_local(&job_id) {
@@ -886,6 +890,27 @@ impl ArtcraftApp {
       LightboxAction::Delete => {
         self.backend.delete_media(item.token.clone());
         self.lightbox = None;
+      },
+      LightboxAction::OpenFile | LightboxAction::ShowInFolder => {
+        let target = curu::local_path(item).map(|path| if matches!(action, LightboxAction::ShowInFolder) { path.parent().map(std::path::Path::to_path_buf).unwrap_or(path) } else { path });
+        if let Some(target) = target {
+          if let Err(err) = open::that(&target) {
+            self.toasts.error(format!("Couldn't open {}: {err}", target.display()));
+          }
+        }
+      },
+      LightboxAction::DeleteLocal => {
+        let deleted = curu::local_path(item).map(|path| self.backend.accounts().curu_library.delete(&path));
+        match deleted {
+          Some(Ok(())) => {
+            for feed in self.feeds_mut() {
+              feed.remove_item(&item.token);
+            }
+            self.lightbox = None;
+          },
+          Some(Err(err)) => self.toasts.error(format!("Couldn't delete the file: {err}")),
+          None => {},
+        }
       },
       LightboxAction::CopyPrompt(text) => self.handle_request(ctx, AppRequest::CopyText(text)),
       LightboxAction::Play(url) => {

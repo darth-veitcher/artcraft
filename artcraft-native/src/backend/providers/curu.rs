@@ -13,9 +13,26 @@ use serde_json::{Map, Value};
 use crate::feed::types::{FeedItem, MediaKind};
 use crate::models::ModelInfo;
 
-/// The families that the image page offers on curu, with their names, until curu serve lists
-/// them (`GET /families`).
-const FAMILIES: [(&str, &str); 2] = [("flux2", "FLUX.2 (curu)"), ("sdxl", "SDXL (curu)")];
+/// The image families that the page can offer on curu, with their names. `GET /families` says
+/// which of them a backend renders now; it does not say which make images, so this list does.
+const IMAGE_FAMILIES: [(&str, &str); 14] = [
+  ("anima-qwen-image", "Anima Qwen Image (curu)"),
+  ("chroma", "Chroma (curu)"),
+  ("flux-klein", "FLUX Klein (curu)"),
+  ("flux1", "FLUX.1 (curu)"),
+  ("flux2", "FLUX.2 (curu)"),
+  ("flux3-klein", "FLUX.3 Klein (curu)"),
+  ("hidream", "HiDream (curu)"),
+  ("krea2", "Krea 2 (curu)"),
+  ("lumina2", "Lumina 2 (curu)"),
+  ("omnigen2", "OmniGen2 (curu)"),
+  ("qwen-image", "Qwen Image (curu)"),
+  ("sd35", "SD 3.5 (curu)"),
+  ("sdxl", "SDXL (curu)"),
+  ("z-image", "Z-Image (curu)"),
+];
+/// The families that the page offers when curu serve cannot give its list.
+const FALLBACK_FAMILIES: [&str; 2] = ["flux2", "sdxl"];
 /// The prefix of a model id that names a curu family, for example `curu:flux2`.
 pub const MODEL_PREFIX: &str = "curu:";
 /// A token closer than this to its expiry is refreshed before use.
@@ -124,6 +141,15 @@ impl CuruLibrary {
     Ok(path)
   }
 
+  /// Deletes one file of the library. A path outside the library is refused.
+  pub fn delete(&self, path: &Path) -> std::io::Result<()> {
+    let inside = path.parent().is_some_and(|parent| parent == self.dir) && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("blake3-v1-"));
+    if !inside {
+      return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is not a file of the curu library", path.display())));
+    }
+    std::fs::remove_file(path)
+  }
+
   /// The files of the library as image feed items, newest first.
   pub fn items(&self) -> Vec<FeedItem> {
     let Ok(entries) = std::fs::read_dir(&self.dir) else {
@@ -135,12 +161,33 @@ impl CuruLibrary {
   }
 }
 
-/// The image models of the curu families: one image for each job, with no references.
+/// The image models of the fallback families, for when curu serve cannot give its list.
 pub fn curu_models() -> Vec<ModelInfo> {
-  FAMILIES
-    .iter()
-    .map(|(family, name)| ModelInfo { id: format!("{MODEL_PREFIX}{family}"), name: (*name).to_owned(), description: "Renders on your own GPUs through curu".to_owned(), creator: "curu".to_owned(), family: (*family).to_owned(), prompt_supported: true, batch_sizes: vec![1], batch_default: 1, ..Default::default() })
-    .collect()
+  FALLBACK_FAMILIES.iter().filter_map(|family| image_model(family)).collect()
+}
+
+/// The image models of the families that curu serve lists: one image for each job, with no
+/// references. A family that does not make images is left out.
+pub fn family_models(families: &[curu_client::Family]) -> Vec<ModelInfo> {
+  let mut models: Vec<ModelInfo> = families.iter().filter_map(|f| image_model(&f.name)).collect();
+  models.sort_by(|a, b| a.id.cmp(&b.id));
+  models
+}
+
+/// The models to offer: the list of curu serve, or the fallback list when it cannot give one.
+pub async fn load_models(client: &CuruClient) -> Vec<ModelInfo> {
+  match client.families().await {
+    Ok(families) => family_models(&families),
+    Err(err) => {
+      warn!("Reading the curu family list failed, so the fallback list shows: {err}");
+      curu_models()
+    },
+  }
+}
+
+fn image_model(family: &str) -> Option<ModelInfo> {
+  let (family, name) = IMAGE_FAMILIES.iter().find(|(f, _)| *f == family)?;
+  Some(ModelInfo { id: format!("{MODEL_PREFIX}{family}"), name: (*name).to_owned(), description: "Renders on your own GPUs through curu".to_owned(), creator: "curu".to_owned(), family: (*family).to_owned(), prompt_supported: true, batch_sizes: vec![1], batch_default: 1, ..Default::default() })
 }
 
 /// Signs in to the curu stack in the system browser, on the redirect port that rauthy knows.
@@ -245,6 +292,11 @@ fn retry_or_fail(job_id: &str, err: CuruError) -> CuruPoll {
     },
     other => CuruPoll::Failed(format!("curu: {other}")),
   }
+}
+
+/// The file of a feed item that lives on this computer, or `None` for a hosted file.
+pub fn local_path(item: &FeedItem) -> Option<PathBuf> {
+  item.full_url.strip_prefix("file://").map(PathBuf::from)
 }
 
 /// One library file as a feed item; its file name is its token.
@@ -411,6 +463,59 @@ mod tests {
       assert!(items[0].full_url.ends_with(newer.file_name().unwrap().to_str().unwrap()) && items[1].full_url.ends_with(older.file_name().unwrap().to_str().unwrap()));
       assert!(items.iter().all(|i| i.kind == crate::feed::types::MediaKind::Image && i.full_url.starts_with("file://") && i.thumbnail.as_deref() == Some(i.full_url.as_str())));
       assert_ne!(items[0].token, items[1].token);
+    }
+  }
+
+  mod family_tests {
+    use curu_client::Family;
+
+    use super::*;
+
+    #[test]
+    fn the_listed_image_families_become_models_and_a_video_family_is_left_out() {
+      let listed = vec![family("sdxl", Some(30)), family("wan22", None), family("flux2", Some(20))];
+
+      let models = family_models(&listed);
+
+      assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["curu:flux2", "curu:sdxl"], "image families only, in the order of the names");
+      assert!(models.iter().all(|m| m.batch_default == 1 && m.image_refs_max == 0));
+    }
+
+    #[test]
+    fn an_empty_list_is_no_models_not_the_fixed_list() {
+      assert!(family_models(&[]).is_empty(), "a stack that renders nothing offers nothing");
+    }
+
+    fn family(name: &str, steps: Option<u32>) -> Family {
+      Family { name: name.into(), roles: Vec::new(), width: None, height: None, steps }
+    }
+  }
+
+  mod local_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_library_file_can_be_deleted_and_a_file_outside_it_cannot() {
+      let dir = tempfile::tempdir().unwrap();
+      let library = CuruLibrary::in_data_root(dir.path());
+      let inside = library.save(HASH, Some("image/png"), b"x").unwrap();
+      let outside = dir.path().join("keep.png");
+      std::fs::write(&outside, b"y").unwrap();
+
+      assert!(library.delete(&outside).is_err());
+      assert!(outside.exists(), "a file outside the library stays");
+      library.delete(&inside).unwrap();
+      assert!(!inside.exists());
+    }
+
+    #[test]
+    fn a_feed_item_of_the_library_names_its_file() {
+      let dir = tempfile::tempdir().unwrap();
+      let path = CuruLibrary::in_data_root(dir.path()).save(HASH, Some("image/png"), b"x").unwrap();
+      let item = library_item(&path).unwrap();
+
+      assert_eq!(local_path(&item), Some(path));
+      assert_eq!(local_path(&FeedItem { full_url: "https://cdn/x.png".into(), ..item }), None, "a hosted file is not local");
     }
   }
 
