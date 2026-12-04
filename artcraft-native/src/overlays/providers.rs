@@ -80,6 +80,8 @@ pub struct AccountsView {
   pub midjourney: Option<String>,
   /// The saved fal key, masked.
   pub fal_key_hint: Option<String>,
+  /// The address of curu serve, when someone signed in to curu.
+  pub curu: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -88,10 +90,13 @@ pub enum AccountAction {
   DisconnectMidjourney,
   SaveFalKey,
   RemoveFalKey,
+  /// Sign in to the curu stack at the typed domain, in the system browser.
+  SignInCuru,
+  SignOutCuru,
 }
 
 /// The provider accounts in Settings (`MidjourneyAccountBlock`, plus the fal key).
-pub fn accounts_section(ui: &mut Ui, view: &AccountsView, fal_key: &mut String) -> Option<AccountAction> {
+pub fn accounts_section(ui: &mut Ui, view: &AccountsView, fal_key: &mut String, curu_domain: &mut String) -> Option<AccountAction> {
   let mut action = None;
   let detail = match view.midjourney.as_deref() {
     Some("") => "Connected",
@@ -122,7 +127,28 @@ pub fn accounts_section(ui: &mut Ui, view: &AccountsView, fal_key: &mut String) 
       });
     },
   }
+  ui.add_space(10.0);
+  if let Some(curu) = curu_section(ui, view.curu.as_deref(), curu_domain) {
+    action = Some(curu);
+  }
   action
+}
+
+/// The curu sign-in: the domain of a curu stack, signed in through the system browser.
+fn curu_section(ui: &mut Ui, signed_in: Option<&str>, domain: &mut String) -> Option<AccountAction> {
+  if let Some(api_url) = signed_in {
+    let out = account_row(ui, "curu", api_url, |ui| widgets::button(ui, None, "Sign out", widgets::Kind::Danger, 0.0, theme::CONTROL_H).clicked());
+    return out.then_some(AccountAction::SignOutCuru);
+  }
+  account_row(ui, "curu", "Not signed in", |_| false);
+  ui.add_space(6.0);
+  ui.horizontal(|ui| {
+    let button_w = 90.0;
+    ui.allocate_ui(vec2(ui.available_width() - button_w - 8.0, theme::CONTROL_H), |ui| text_field(ui, domain, false, "Domain of your curu stack, for example curu.example.com"));
+    let enabled = !domain.trim().is_empty();
+    ui.add_enabled_ui(enabled, |ui| widgets::button(ui, None, "Sign in", widgets::Kind::Secondary, button_w, theme::CONTROL_H)).inner.clicked().then_some(AccountAction::SignInCuru)
+  })
+  .inner
 }
 
 /// A mono label over a detail line, with its button at the right. Returns the button's click.
@@ -258,4 +284,57 @@ fn login_cookies(webview: &WebView) -> Option<CookieStore> {
 fn physical_bounds(rect: Rect, pixels_per_point: f32) -> wry::Rect {
   let r = rect * pixels_per_point;
   wry::Rect { position: wry::dpi::PhysicalPosition::new(r.left().round() as i32, r.top().round() as i32).into(), size: wry::dpi::PhysicalSize::new(r.width().round().max(1.0) as u32, r.height().round().max(1.0) as u32).into() }
+}
+
+/// The curu row of the accounts section headlessly (egui_kittest).
+#[cfg(test)]
+mod tests {
+  use egui_kittest::Harness;
+  use egui_kittest::kittest::Queryable;
+
+  use super::*;
+
+  struct State {
+    view: AccountsView,
+    fal_key: String,
+    curu_domain: String,
+    actions: Vec<AccountAction>,
+    fonts_ready: bool,
+  }
+
+  #[test]
+  fn with_a_domain_the_curu_sign_in_button_asks_for_the_sign_in() {
+    let mut harness = build(None, "curu.example.com");
+    harness.get_by_label("Sign in").click();
+    harness.run();
+    assert_eq!(harness.state().actions, vec![AccountAction::SignInCuru]);
+  }
+
+  #[test]
+  fn a_curu_sign_in_shows_its_address_and_can_sign_out() {
+    let mut harness = build(Some("https://api.curu.example.com".into()), "");
+    assert!(harness.query_by_label("https://api.curu.example.com").is_some());
+    harness.get_by_label("Sign out").click();
+    harness.run();
+    assert_eq!(harness.state().actions, vec![AccountAction::SignOutCuru]);
+  }
+
+  fn build(curu: Option<String>, domain: &str) -> Harness<'static, State> {
+    let state = State { view: AccountsView { midjourney: None, fal_key_hint: None, curu }, fal_key: String::new(), curu_domain: domain.into(), actions: Vec::new(), fonts_ready: false };
+    let mut harness = Harness::builder().with_size(egui::vec2(800.0, 600.0)).build_ui_state(
+      |ui, s: &mut State| {
+        if !s.fonts_ready {
+          theme::apply(ui.ctx());
+          s.fonts_ready = true;
+          return;
+        }
+        if let Some(action) = accounts_section(ui, &s.view, &mut s.fal_key, &mut s.curu_domain) {
+          s.actions.push(action);
+        }
+      },
+      state,
+    );
+    harness.run();
+    harness
+  }
 }

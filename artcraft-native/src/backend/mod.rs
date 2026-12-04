@@ -509,6 +509,22 @@ impl Backend {
     });
   }
 
+  /// Signs in to the curu stack in the system browser; the tokens go to `credentials/curu.toml`.
+  pub fn sign_in_curu(&self, urls: providers::curu::StackUrls) {
+    let data_root = self.data_root().to_path_buf();
+    self.spawn(move |tx| async move {
+      match providers::curu::sign_in(&data_root, &urls).await {
+        Ok(()) => {
+          let _ = tx.send(Event::Toast { error: false, message: format!("Signed in to curu at {}", urls.api_url) });
+        },
+        Err(err) => {
+          let _ = tx.send(Event::Toast { error: true, message: format!("The curu sign-in failed: {err}") });
+        },
+      }
+      let _ = tx.send(Event::ProviderAccountsChanged);
+    });
+  }
+
   pub fn disconnect_midjourney(&self) {
     let accounts = self.accounts.clone();
     self.spawn(move |tx| async move {
