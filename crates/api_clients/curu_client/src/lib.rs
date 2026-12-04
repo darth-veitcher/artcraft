@@ -6,6 +6,8 @@
 //! `render`), `GET /jobs/{job_id}` (the state and the result) and `GET /media/{content_hash}`
 //! (the bytes of an output, from curu-catalog). Each request sends `Authorization: Bearer`.
 
+pub mod sign_in;
+
 use std::fmt;
 
 use reqwest::multipart::{Form, Part};
