@@ -3,8 +3,9 @@
 //! it. It calls no ComfyUI and no hosted ArtCraft service.
 //!
 //! The routes: `POST /references` (a picture with its role), `POST /jobs` (the step kind
-//! `render`), `GET /jobs/{job_id}` (the state and the result) and `GET /media/{content_hash}`
-//! (the bytes of an output, from curu-catalog). Each request sends `Authorization: Bearer`.
+//! `render`), `GET /jobs/{job_id}` (the state and the result), `GET /families` (the families
+//! that curu can render now) and `GET /media/{content_hash}` (the bytes of an output, from
+//! curu-catalog). Each request sends `Authorization: Bearer`.
 
 pub mod sign_in;
 
@@ -120,6 +121,27 @@ pub struct RenderOutput {
   pub content_hash: Option<String>,
 }
 
+/// One family that a running backend of curu serve can render now (`GET /families`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Family {
+  pub name: String,
+  /// The reference roles that a template route of the family takes.
+  #[serde(default)]
+  pub roles: Vec<String>,
+  /// The size of the template. None: the template keeps its own size.
+  #[serde(default)]
+  pub width: Option<u32>,
+  #[serde(default)]
+  pub height: Option<u32>,
+  #[serde(default)]
+  pub steps: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct FamilyList {
+  families: Vec<Family>,
+}
+
 /// The bytes of one output.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Media {
@@ -180,6 +202,12 @@ impl CuruClient {
     let url = self.url(&format!("jobs/{}", path_segment(job_id)))?;
     let response = self.http.get(url).bearer_auth(&self.token).send().await?;
     read_json(response).await
+  }
+
+  /// The families that a running backend can render now.
+  pub async fn families(&self) -> Result<Vec<Family>, CuruError> {
+    let response = self.http.get(self.url("families")?).bearer_auth(&self.token).send().await?;
+    read_json::<FamilyList>(response).await.map(|list| list.families)
   }
 
   /// The bytes of the output `content_hash`.

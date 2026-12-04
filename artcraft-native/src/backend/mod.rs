@@ -156,6 +156,8 @@ pub enum Event {
     job_id: String,
     reason: String,
   },
+  /// The curu families that the image page offers (none with no curu sign-in).
+  CuruModels(Vec<crate::models::ModelInfo>),
   /// A curu job's outputs are in the local curu library (never the hosted library).
   CuruJobFinished {
     job_id: String,
@@ -506,6 +508,22 @@ impl Backend {
         let _ = tx.send(Event::Toast { error: true, message: format!("Couldn't save the Midjourney login: {err}") });
       }
       let _ = tx.send(Event::ProviderAccountsChanged);
+    });
+  }
+
+  /// Reads the curu family list, or gives the fallback list when curu serve cannot give it.
+  pub fn load_curu_models(&self) {
+    let accounts = self.accounts.clone();
+    self.spawn(move |tx| async move {
+      let models = match accounts.curu.client().await {
+        Ok(Some(client)) => providers::curu::load_models(&client).await,
+        Ok(None) => Vec::new(),
+        Err(err) => {
+          warn!("The curu sign-in failed, so the fallback family list shows: {err}");
+          providers::curu::curu_models()
+        },
+      };
+      let _ = tx.send(Event::CuruModels(models));
     });
   }
 

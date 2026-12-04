@@ -38,6 +38,10 @@ pub enum LightboxAction {
   Delete,
   CopyPrompt(String),
   Play(String),
+  /// A file on this computer (the curu library): open it, show its folder, delete it.
+  OpenFile,
+  ShowInFolder,
+  DeleteLocal,
 }
 
 impl Lightbox {
@@ -82,7 +86,7 @@ impl Lightbox {
       actions.push(LightboxAction::Close);
     }
     if self.confirm_delete {
-      self.confirm(ctx, &mut actions);
+      self.confirm(ctx, is_local(item), &mut actions);
     }
     actions
   }
@@ -253,6 +257,22 @@ impl Lightbox {
     if item.prompt_token.is_some() && item.kind != MediaKind::Audio && widgets::button(ui, Some(Icon::RotateCw), "Recreate", widgets::Kind::Primary, ui.available_width(), theme::CONTROL_H).clicked() {
       actions.push(LightboxAction::Recreate);
     }
+    if is_local(item) {
+      // A file of the curu library: it is on this computer, not in the hosted library.
+      ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        if widgets::button(ui, Some(Icon::ExternalLink), "Open file", widgets::Kind::Secondary, w, theme::CONTROL_H).clicked() {
+          actions.push(LightboxAction::OpenFile);
+        }
+        if widgets::button(ui, Some(Icon::Folder), "Show in folder", widgets::Kind::Secondary, w, theme::CONTROL_H).clicked() {
+          actions.push(LightboxAction::ShowInFolder);
+        }
+        if widgets::button(ui, Some(Icon::Trash), "Delete", widgets::Kind::Danger, w, theme::CONTROL_H).clicked() {
+          self.confirm_delete = true;
+        }
+      });
+      return;
+    }
     ui.horizontal_wrapped(|ui| {
       ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
       if item.kind == MediaKind::Image && widgets::button(ui, Some(Icon::Video), "Make Video", widgets::Kind::Accent, w, theme::CONTROL_H).clicked() {
@@ -270,12 +290,13 @@ impl Lightbox {
     });
   }
 
-  fn confirm(&mut self, ctx: &egui::Context, actions: &mut Vec<LightboxAction>) {
+  fn confirm(&mut self, ctx: &egui::Context, local: bool, actions: &mut Vec<LightboxAction>) {
     let mut choice = None;
     let close = widgets::modal(ctx, Id::new("lightbox-delete"), 420.0, |ui| {
       ui.label(widgets::heading("Delete this media?", 20.0));
       ui.add_space(8.0);
-      ui.label(egui::RichText::new("This will permanently remove the media from your library. This action cannot be undone.").color(theme::MUTED));
+      let note = if local { "This will permanently delete the file from this computer. This action cannot be undone." } else { "This will permanently remove the media from your library. This action cannot be undone." };
+      ui.label(egui::RichText::new(note).color(theme::MUTED));
       ui.add_space(16.0);
       ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if widgets::button(ui, None, "Delete", widgets::Kind::Danger, 0.0, theme::CONTROL_H).clicked() {
@@ -290,9 +311,14 @@ impl Lightbox {
       self.confirm_delete = false;
     }
     if choice == Some(true) {
-      actions.push(LightboxAction::Delete);
+      actions.push(if local { LightboxAction::DeleteLocal } else { LightboxAction::Delete });
     }
   }
+}
+
+/// A file on this computer (the curu library), not a file of the hosted library.
+fn is_local(item: &FeedItem) -> bool {
+  item.full_url.starts_with("file://")
 }
 
 /// Audio in the lightbox: a bordered panel with the music tile and the full-size player.
