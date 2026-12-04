@@ -2,6 +2,7 @@
 //! uses (`POST /references`, `POST /jobs`, `GET /jobs/{id}`, `GET /media/{hash}`).
 
 mod fake_curu;
+mod sign_in;
 
 use curu_client::{CuruClient, CuruError, JobState, ReferenceRole, RenderRequest};
 use fake_curu::{FakeCuru, Reply};
