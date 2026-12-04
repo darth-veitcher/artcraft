@@ -10,6 +10,12 @@ use curu_client::{CuruClient, CuruError, JobState, RenderRequest};
 use log::warn;
 use serde_json::{Map, Value};
 
+use crate::feed::types::{FeedItem, MediaKind};
+use crate::models::ModelInfo;
+
+/// The families that the image page offers on curu, with their names, until curu serve lists
+/// them (`GET /families`).
+const FAMILIES: [(&str, &str); 2] = [("flux2", "FLUX.2 (curu)"), ("sdxl", "SDXL (curu)")];
 /// The prefix of a model id that names a curu family, for example `curu:flux2`.
 pub const MODEL_PREFIX: &str = "curu:";
 /// A token closer than this to its expiry is refreshed before use.
@@ -117,6 +123,24 @@ impl CuruLibrary {
     file.persist(&path).map_err(|err| err.error)?;
     Ok(path)
   }
+
+  /// The files of the library as image feed items, newest first.
+  pub fn items(&self) -> Vec<FeedItem> {
+    let Ok(entries) = std::fs::read_dir(&self.dir) else {
+      return Vec::new();
+    };
+    let mut items: Vec<FeedItem> = entries.filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().starts_with("blake3-v1-")).filter_map(|e| library_item(&e.path())).collect();
+    items.sort_by_key(|i| std::cmp::Reverse(i.created_at));
+    items
+  }
+}
+
+/// The image models of the curu families: one image for each job, with no references.
+pub fn curu_models() -> Vec<ModelInfo> {
+  FAMILIES
+    .iter()
+    .map(|(family, name)| ModelInfo { id: format!("{MODEL_PREFIX}{family}"), name: (*name).to_owned(), description: "Renders on your own GPUs through curu".to_owned(), creator: "curu".to_owned(), family: (*family).to_owned(), prompt_supported: true, batch_sizes: vec![1], batch_default: 1, ..Default::default() })
+    .collect()
 }
 
 /// Signs in to the curu stack in the system browser, on the redirect port that rauthy knows.
@@ -221,6 +245,14 @@ fn retry_or_fail(job_id: &str, err: CuruError) -> CuruPoll {
     },
     other => CuruPoll::Failed(format!("curu: {other}")),
   }
+}
+
+/// One library file as a feed item; its file name is its token.
+pub fn library_item(path: &Path) -> Option<FeedItem> {
+  let name = path.file_name()?.to_str()?;
+  let created_at = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+  let url = format!("file://{}", path.display());
+  Some(FeedItem { token: format!("{MODEL_PREFIX}{name}"), kind: MediaKind::Image, title: None, thumbnail: Some(url.clone()), full_url: url, created_at, model_id: None, prompt_token: None, batch_token: None, duration_secs: None, animated: None })
 }
 
 fn number(fields: &Map<String, Value>, key: &str) -> Option<u32> {
@@ -347,6 +379,38 @@ mod tests {
 
       let CuruPoll::Failed(reason) = poll else { panic!("expected Failed, got {poll:?}") };
       assert!(reason.contains("content store"));
+    }
+  }
+
+  mod model_tests {
+    use super::*;
+
+    #[test]
+    fn each_curu_model_names_its_family_and_renders_one_image_with_no_references() {
+      let models = curu_models();
+      assert!(!models.is_empty());
+      for model in &models {
+        assert!(model.id.starts_with(MODEL_PREFIX) && model.prompt_supported, "{}", model.id);
+        assert_eq!((model.batch_sizes.as_slice(), model.batch_default, model.image_refs_max), ([1].as_slice(), 1, 0));
+      }
+    }
+
+    #[test]
+    fn the_library_lists_its_files_as_image_feed_items_newest_first() {
+      let dir = tempfile::tempdir().unwrap();
+      let library = CuruLibrary::in_data_root(dir.path());
+      assert!(library.items().is_empty(), "no folder yet is an empty library");
+      let older = library.save(HASH, Some("image/png"), b"a").unwrap();
+      std::thread::sleep(std::time::Duration::from_millis(1100));
+      let newer = library.save(&HASH.replace('c', "d"), Some("image/png"), b"b").unwrap();
+
+      let items = library.items();
+
+      assert_eq!(items.len(), 2);
+      assert!(items[0].created_at >= items[1].created_at);
+      assert!(items[0].full_url.ends_with(newer.file_name().unwrap().to_str().unwrap()) && items[1].full_url.ends_with(older.file_name().unwrap().to_str().unwrap()));
+      assert!(items.iter().all(|i| i.kind == crate::feed::types::MediaKind::Image && i.full_url.starts_with("file://") && i.thumbnail.as_deref() == Some(i.full_url.as_str())));
+      assert_ne!(items[0].token, items[1].token);
     }
   }
 

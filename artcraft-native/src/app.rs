@@ -11,7 +11,7 @@ use crate::backend::audio::AudioPlayer;
 use crate::backend::media_cache::MediaCache;
 use crate::backend::wire::{Prompt, SessionUser};
 use crate::backend::providers::Provider;
-use crate::backend::providers::curu::StackUrls;
+use crate::backend::providers::curu::{self, StackUrls};
 use crate::backend::{Backend, Event, Modality, SHARE_URL_BASE};
 use crate::feed::grid::{RatioCache, ViewMode};
 use crate::feed::store::{FeedNotice, FeedStore};
@@ -146,9 +146,19 @@ impl ArtcraftApp {
     app
   }
 
-  /// Pending cards for the Midjourney and fal jobs still running.
+  /// Pending cards for the Midjourney, fal and curu jobs still running, and the curu families
+  /// and library while someone is signed in to curu.
   fn restore_provider_jobs(&mut self) {
+    self.refresh_curu();
     self.image.feed.restore_local(&self.backend.provider_jobs(), &self.catalog);
+  }
+
+  fn refresh_curu(&mut self) {
+    let accounts = self.backend.accounts();
+    let signed_in = accounts.curu.api_url().is_some();
+    self.catalog.set_curu(if signed_in { curu::curu_models() } else { Vec::new() });
+    // The library is on this computer: it shows with or without a sign-in.
+    self.image.feed.add_items(accounts.curu_library.items());
   }
 
   // --- Events from the backend -------------------------------------------------------------
@@ -337,6 +347,7 @@ impl ArtcraftApp {
         self.backend.load_batch(job_id, batch_token);
       },
       Event::CuruJobFinished { job_id, files } => {
+        self.image.feed.add_items(files.iter().filter_map(|f| curu::library_item(f)).collect());
         if self.image.feed.finish_local(&job_id) {
           self.toasts.success(format!("curu saved {} image(s) to the local library", files.len()));
         }
@@ -345,7 +356,7 @@ impl ArtcraftApp {
         self.image.feed.fail_local(&job_id, &reason);
         self.toasts.error(reason);
       },
-      Event::ProviderAccountsChanged => {},
+      Event::ProviderAccountsChanged => self.refresh_curu(),
       Event::Deleted(token) => {
         for feed in self.feeds_mut() {
           feed.remove_item(&token);
@@ -847,6 +858,7 @@ impl ArtcraftApp {
         if let Err(err) = self.backend.accounts().curu.sign_out() {
           self.toasts.error(format!("Couldn't sign out of curu: {err}"));
         }
+        self.refresh_curu();
       },
     }
   }

@@ -64,6 +64,9 @@ How the backend works:
   browser and returns to the app on port 6481. The app keeps the tokens in
   `~/Artcraft/credentials/curu.toml`. curu needs no ArtCraft account. Its results go to
   `~/Artcraft/curu-library/`, never to the hosted library. `CURU_STACK_DOMAIN` fills in the domain.
+  After the sign-in, the image model list shows the curu families (FLUX.2 and SDXL). A curu job
+  makes one image and takes no references. The image feed shows each file of the curu library, with
+  or without a sign-in. The lightbox actions that call the hosted library do not work on these files.
 
 ## Prompt box parity
 

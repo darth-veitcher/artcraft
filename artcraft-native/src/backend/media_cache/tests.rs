@@ -1,4 +1,4 @@
-use super::{ANIMATED_MAX_FRAMES, ANIMATED_SIDE, MAX_DECODED_SIDE, decode, decode_frames, image_to_color_image, to_color_image};
+use super::{ANIMATED_MAX_FRAMES, download, ANIMATED_SIDE, MAX_DECODED_SIDE, decode, decode_frames, image_to_color_image, to_color_image};
 use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, SampleType};
 use egui::Color32;
 use image::codecs::gif::GifEncoder;
@@ -167,4 +167,16 @@ fn animated_webp_timing_and_thumbnail_parity() {
   assert_eq!(frames[0].0.size, [ANIMATED_SIDE as usize, (ANIMATED_SIDE / 2) as usize]);
   assert!((frames[0].1 - 0.03).abs() < 1e-4);
   assert!((frames[1].1 - 0.08).abs() < 1e-4);
+}
+
+#[tokio::test]
+async fn a_file_url_loads_from_the_disk() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("a.png");
+  RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
+
+  let decoded = download(&reqwest::Client::new(), &format!("file://{}", path.display()), false).await;
+
+  assert!(decoded.is_some(), "a local file needs no HTTP");
+  assert!(download(&reqwest::Client::new(), "file:///no/such/file.png", false).await.is_none());
 }

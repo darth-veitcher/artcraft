@@ -214,7 +214,8 @@ impl CreateImagePage {
     let Some(model) = model else {
       return;
     };
-    if !env.signed_in {
+    // curu runs on the owner's own GPUs: it needs a curu sign-in, not an ArtCraft account.
+    if !env.signed_in && provider != Provider::Curu {
       env.requests.push(AppRequest::SignIn);
       return;
     }

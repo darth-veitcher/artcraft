@@ -229,6 +229,13 @@ impl FeedStore {
     items.into_iter().map(|i| i.token.clone()).collect()
   }
 
+  /// Items that live on this computer (the curu library); one that is already here is kept.
+  pub fn add_items(&mut self, items: Vec<FeedItem>) {
+    for item in items {
+      self.push_item(item);
+    }
+  }
+
   fn push_item(&mut self, item: FeedItem) {
     if !item.token.is_empty() && !self.items.iter().any(|i| i.token == item.token) {
       self.items.push(item);
@@ -289,6 +296,16 @@ mod tests {
   use super::*;
   use crate::backend::providers::Provider;
   use crate::models::ModelInfo;
+
+  #[test]
+  fn local_items_join_the_feed_once() {
+    let item = FeedItem { token: "curu:a".into(), kind: MediaKind::Image, title: None, thumbnail: None, full_url: "file:///x/a.png".into(), created_at: 5, model_id: None, prompt_token: None, batch_token: None, duration_secs: None, animated: None };
+    let mut feed = FeedStore::default();
+    feed.add_items(vec![item.clone()]);
+    feed.add_items(vec![item]);
+    assert_eq!(feed.items.len(), 1);
+    assert!(feed.find("curu:a").is_some());
+  }
 
   fn catalog() -> Catalog {
     let mut c = Catalog::default();
