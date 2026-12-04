@@ -15,6 +15,7 @@ artcraft_api_defs.workspace = true
 artcraft_client.workspace = true
 artcraft_router.workspace = true
 cookie_store_wrapper.workspace = true
+curu_client.workspace = true
 fal_client.workspace = true
 midjourney_client.workspace = true
 tokens.workspace = true
@@ -40,7 +41,7 @@ rodio = { version = "0.20", default-features = false, features = ["symphonia-all
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "fs"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "fs", "net", "io-util"] }
 url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 

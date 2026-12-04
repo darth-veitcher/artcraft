@@ -509,6 +509,7 @@ dependencies = [
  "cookie",
  "cookie_store_wrapper",
  "craft-image-codecs",
+ "curu_client",
  "directories",
  "eframe",
  "egui",

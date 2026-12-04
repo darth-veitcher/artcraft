@@ -4,6 +4,7 @@
 //! results uploaded into the user's library, like the Tauri app.
 
 pub mod accounts;
+pub mod curu;
 pub mod jobs;
 pub mod submit;
 pub mod worker;
