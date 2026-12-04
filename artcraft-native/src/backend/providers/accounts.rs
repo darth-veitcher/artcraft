@@ -8,6 +8,8 @@ use std::sync::Arc;
 use log::warn;
 use midjourney_client::credentials::credential_manager::MidjourneyCredentialManager;
 
+use super::curu::{CuruAccount, CuruLibrary};
+
 const MIDJOURNEY_FILENAME: &str = "midjourney_cookies.toml";
 /// The Tauri app's pre-TOML Midjourney state, removed on disconnect so it can't come back.
 const MIDJOURNEY_LEGACY_FILENAME: &str = "midjourney_state.json";
@@ -16,6 +18,10 @@ const FAL_KEY_FILENAME: &str = "fal.api_key.txt";
 #[derive(Clone)]
 pub struct ProviderAccounts {
   pub midjourney: MidjourneyCredentialManager,
+  /// The curu sign-in (`credentials/curu.toml`).
+  pub curu: CuruAccount,
+  /// Where curu results go (`curu-library/`); never the hosted ArtCraft library.
+  pub curu_library: CuruLibrary,
   fal_key_path: Arc<PathBuf>,
 }
 
@@ -30,7 +36,7 @@ impl ProviderAccounts {
       warn!("Couldn't load the Midjourney login: {err}");
       MidjourneyCredentialManager::new(path, legacy, None)
     });
-    Self { midjourney, fal_key_path: Arc::new(dir.join(FAL_KEY_FILENAME)) }
+    Self { midjourney, curu: CuruAccount::new(data_root), curu_library: CuruLibrary::in_data_root(data_root), fal_key_path: Arc::new(dir.join(FAL_KEY_FILENAME)) }
   }
 
   /// The connected Midjourney account's email ("" when it's connected but unknown), or `None`.

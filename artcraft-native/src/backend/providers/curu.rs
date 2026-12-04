@@ -1,4 +1,185 @@
 //! Generating on the owner's own GPUs through curu serve (SADR-010 of curu-stack).
+//!
+//! Results go into a local library folder, named by their content hash in curu-catalog. They
+//! never go to the hosted ArtCraft library.
+
+use std::path::{Path, PathBuf};
+
+use curu_client::sign_in::{TokenFile, discover, refresh};
+use curu_client::{CuruClient, CuruError, JobState, RenderRequest};
+use log::warn;
+use serde_json::{Map, Value};
+
+/// The prefix of a model id that names a curu family, for example `curu:flux2`.
+pub const MODEL_PREFIX: &str = "curu:";
+/// A token closer than this to its expiry is refreshed before use.
+const REFRESH_MARGIN_SECS: i64 = 60;
+const CONTENT_HASH_PREFIX: &str = "blake3:v1:";
+
+/// What one look at a curu job found.
+#[derive(Debug)]
+pub enum CuruPoll {
+  /// Still running, or curu could not be reached: look again later.
+  Pending,
+  /// Finished: the files of its outputs in the local library.
+  Done(Vec<PathBuf>),
+  /// Finished with no result, with curu's reason.
+  Failed(String),
+}
+
+/// The curu sign-in that the app keeps in its data root.
+#[derive(Clone)]
+pub struct CuruAccount {
+  file: TokenFile,
+}
+
+/// The local folder that holds what curu made.
+#[derive(Clone)]
+pub struct CuruLibrary {
+  dir: PathBuf,
+}
+
+impl CuruAccount {
+  pub fn new(data_root: &Path) -> Self {
+    Self { file: TokenFile::in_data_root(data_root) }
+  }
+
+  /// A client for curu serve, after a refresh when the token is near its expiry; `None` when
+  /// nobody signed in to curu.
+  pub async fn client(&self) -> Result<Option<CuruClient>, String> {
+    let Some(mut stored) = self.file.load().map_err(|err| err.to_string())? else {
+      return Ok(None);
+    };
+    if stored.expires_at - chrono::Utc::now().timestamp() < REFRESH_MARGIN_SECS {
+      let Some(refresh_token) = stored.maybe_refresh_token.clone() else {
+        return Err("The curu sign-in has expired. Sign in to curu again.".to_owned());
+      };
+      let endpoints = discover(&stored.issuer).await.map_err(|err| err.to_string())?;
+      let tokens = refresh(&endpoints.token_endpoint, &refresh_token, &stored.api_url).await.map_err(|err| err.to_string())?;
+      stored.access_token = tokens.access_token;
+      stored.maybe_refresh_token = tokens.maybe_refresh_token.or(Some(refresh_token));
+      stored.expires_at = tokens.expires_at;
+      self.file.save(&stored).map_err(|err| err.to_string())?;
+    }
+    CuruClient::new(&stored.api_url, &stored.access_token).map(Some).map_err(|err| err.to_string())
+  }
+}
+
+impl CuruLibrary {
+  pub fn in_data_root(data_root: &Path) -> Self {
+    Self { dir: data_root.join("curu-library") }
+  }
+
+  /// Writes one output as `<content hash>.<ext>`. A file that is already there is kept: the same
+  /// hash is the same bytes.
+  pub fn save(&self, content_hash: &str, content_type: Option<&str>, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let Some(hex) = content_hash.strip_prefix(CONTENT_HASH_PREFIX).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) else {
+      return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("not a content hash: {content_hash}")));
+    };
+    let path = self.dir.join(format!("blake3-v1-{hex}.{}", extension(content_type)));
+    if path.exists() {
+      return Ok(path);
+    }
+    std::fs::create_dir_all(&self.dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.persist(&path).map_err(|err| err.error)?;
+    Ok(path)
+  }
+}
+
+/// The render request of the page fields. Only values that the page gives go to curu; the
+/// template of the family has defaults for the rest.
+pub fn render_request(fields: &Map<String, Value>) -> Result<RenderRequest, String> {
+  let model = fields.get("model").and_then(Value::as_str).unwrap_or_default();
+  let Some(family) = model.strip_prefix(MODEL_PREFIX).filter(|f| !f.is_empty()) else {
+    return Err(format!("{model} is not a curu model"));
+  };
+  let prompt = fields.get("prompt").and_then(Value::as_str).unwrap_or_default().trim();
+  if prompt.is_empty() {
+    return Err("Write a prompt first".to_owned());
+  }
+  let mut request = RenderRequest::new(prompt, family);
+  request.negative_prompt = fields.get("negative_prompt").and_then(Value::as_str).unwrap_or_default().to_owned();
+  request.seed = fields.get("seed").and_then(Value::as_u64);
+  request.steps = number(fields, "steps");
+  request.width = number(fields, "width");
+  request.height = number(fields, "height");
+  Ok(request)
+}
+
+/// Looks at one curu job, and brings each output of a finished job into the library.
+pub async fn poll_job(client: &CuruClient, job_id: &str, library: &CuruLibrary) -> CuruPoll {
+  let job = match client.job(job_id).await {
+    Ok(job) => job,
+    Err(err) => return retry_or_fail(job_id, err),
+  };
+  match job.state {
+    JobState::Succeeded => {},
+    JobState::Failed | JobState::Cancelled => {
+      return CuruPoll::Failed(match job.error {
+        Some(error) => format!("curu: {}: {}", error.kind, error.message),
+        None => format!("curu: the job is {:?} and gave no reason", job.state),
+      });
+    },
+    _ => return CuruPoll::Pending,
+  }
+  let result = match job.render_result() {
+    Some(Ok(result)) => result,
+    Some(Err(err)) => return CuruPoll::Failed(format!("curu: {err}")),
+    None => return CuruPoll::Failed("curu: the job finished with no result".to_owned()),
+  };
+  let mut files = Vec::new();
+  for output in result.outputs {
+    let Some(hash) = output.content_hash else {
+      return CuruPoll::Failed(format!("curu: the output {} is not in the content store of curu-catalog", output.artefact_id));
+    };
+    let media = match client.media(&hash).await {
+      Ok(media) => media,
+      Err(err) => return retry_or_fail(job_id, err),
+    };
+    match library.save(&hash, media.content_type.as_deref().or(Some(&output.media_type)), &media.bytes) {
+      Ok(path) => files.push(path),
+      Err(err) => {
+        warn!("Saving curu output {hash} failed (will retry): {err}");
+        return CuruPoll::Pending;
+      },
+    }
+  }
+  if files.is_empty() {
+    return CuruPoll::Failed("curu: the job finished with no outputs".to_owned());
+  }
+  CuruPoll::Done(files)
+}
+
+/// A fault of the network is retried; a refusal or an answer that this app cannot read fails.
+fn retry_or_fail(job_id: &str, err: CuruError) -> CuruPoll {
+  match err {
+    CuruError::Transport(_) => {
+      warn!("Polling curu job {job_id} failed (will retry): {err}");
+      CuruPoll::Pending
+    },
+    CuruError::Refused { status, .. } if status >= 500 => {
+      warn!("Polling curu job {job_id} failed (will retry): {err}");
+      CuruPoll::Pending
+    },
+    other => CuruPoll::Failed(format!("curu: {other}")),
+  }
+}
+
+fn number(fields: &Map<String, Value>, key: &str) -> Option<u32> {
+  fields.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
+}
+
+fn extension(content_type: Option<&str>) -> &'static str {
+  match content_type.map(|t| t.split(';').next().unwrap_or("").trim()) {
+    Some("image/png") => "png",
+    Some("image/jpeg") => "jpg",
+    Some("image/webp") => "webp",
+    Some("video/mp4") => "mp4",
+    _ => "bin",
+  }
+}
 
 #[cfg(test)]
 mod tests {

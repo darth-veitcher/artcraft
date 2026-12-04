@@ -31,6 +31,7 @@ use tokio::sync::broadcast::error::TryRecvError;
 use tokio::time::timeout;
 
 use super::Provider;
+use super::curu::{self, CuruPoll};
 use super::accounts::ProviderAccounts;
 use super::jobs::{JobStore, ProviderJob};
 use crate::backend::Event;
@@ -100,7 +101,11 @@ impl Worker {
   }
 
   async fn tick(&self, watch: &mut MidjourneyWatch) {
-    let jobs = self.jobs.all();
+    let (curu, jobs): (Vec<ProviderJob>, Vec<ProviderJob>) = self.jobs.all().into_iter().partition(|j| j.provider == Provider::Curu);
+    // curu needs no ArtCraft account: its results stay in the local library.
+    if !curu.is_empty() {
+      self.poll_curu(curu).await;
+    }
     let (midjourney, fal): (Vec<ProviderJob>, Vec<ProviderJob>) = jobs.into_iter().partition(|j| j.provider == Provider::Midjourney);
     if midjourney.is_empty() {
       watch.close();
@@ -118,6 +123,26 @@ impl Worker {
     }
     if !midjourney.is_empty() {
       self.poll_midjourney(watch, midjourney, &creds).await;
+    }
+  }
+
+  async fn poll_curu(&self, jobs: Vec<ProviderJob>) {
+    let client = match self.accounts.curu.client().await {
+      Ok(Some(client)) => client,
+      Ok(None) => return warn!("{} curu jobs wait for a curu sign-in", jobs.len()),
+      Err(err) => return warn!("The curu sign-in failed (will retry): {err}"),
+    };
+    for job in jobs {
+      match timeout(TRANSFER_TIMEOUT, curu::poll_job(&client, &job.provider_job_id, &self.accounts.curu_library)).await {
+        Ok(CuruPoll::Done(files)) => {
+          info!("curu job {} finished with {} results", job.provider_job_id, files.len());
+          self.jobs.remove(&job.id);
+          self.send(Event::CuruJobFinished { job_id: job.id, files });
+        },
+        Ok(CuruPoll::Failed(reason)) => self.fail(&job, &reason),
+        Ok(CuruPoll::Pending) => {},
+        Err(_) => warn!("Polling curu job {} timed out (will retry)", job.provider_job_id),
+      }
     }
   }
 
@@ -183,6 +208,7 @@ impl Worker {
       Provider::Midjourney => GenerationProvider::Midjourney,
       Provider::Fal => GenerationProvider::Fal,
       Provider::Artcraft => GenerationProvider::Artcraft,
+      Provider::Curu => anyhow::bail!("curu results never go to the hosted library"),
     };
     let prompt = job.maybe_prompt_token.as_deref().map(PromptToken::new_from_str);
     let batch = BatchGenerationToken::new_from_str(&job.batch_token);
