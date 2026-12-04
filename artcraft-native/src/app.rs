@@ -316,6 +316,11 @@ impl ArtcraftApp {
         self.next_poll = 0.0;
       },
       Event::CharacterChanged => self.backend.load_characters(),
+      Event::ProviderSetupNeeded(Provider::Curu) => {
+        // The curu sign-in opens the browser; it has no setup modal.
+        self.image.generating = false;
+        self.toasts.error("Sign in to curu first.");
+      },
       Event::ProviderSetupNeeded(provider) => {
         self.image.generating = false;
         self.provider_setup = Some(provider);
@@ -327,6 +332,11 @@ impl ArtcraftApp {
         // The batch brings the images into the feed.
         self.batch_kinds.insert(job_id.clone(), MediaKind::Image);
         self.backend.load_batch(job_id, batch_token);
+      },
+      Event::CuruJobFinished { job_id, files } => {
+        if self.image.feed.finish_local(&job_id) {
+          self.toasts.success(format!("curu saved {} image(s) to the local library", files.len()));
+        }
       },
       Event::ProviderJobFailed { job_id, reason } => {
         self.image.feed.fail_local(&job_id, &reason);

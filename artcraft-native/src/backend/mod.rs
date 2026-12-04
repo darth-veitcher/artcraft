@@ -156,6 +156,11 @@ pub enum Event {
     job_id: String,
     reason: String,
   },
+  /// A curu job's outputs are in the local curu library (never the hosted library).
+  CuruJobFinished {
+    job_id: String,
+    files: Vec<std::path::PathBuf>,
+  },
   /// A provider account was connected or disconnected.
   ProviderAccountsChanged,
   Deleted(String),
@@ -464,7 +469,8 @@ impl Backend {
   pub fn estimate_provider_cost(&self, provider: Provider, key: String, fields: Map<String, Value>) {
     match provider {
       Provider::Artcraft => self.estimate_cost(Modality::Image, key, fields),
-      Provider::Midjourney => {
+      // Direct Midjourney uses the user's subscription, curu the owner's own GPUs.
+      Provider::Midjourney | Provider::Curu => {
         let _ = self.tx.send(Event::Cost { key, credits: Some(0) });
       },
       Provider::Fal => {

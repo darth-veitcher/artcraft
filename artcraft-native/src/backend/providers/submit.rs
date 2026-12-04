@@ -24,7 +24,7 @@ use tokens::tokens::batch_generations::BatchGenerationToken;
 
 use super::accounts::ProviderAccounts;
 use super::jobs::ProviderJob;
-use super::{Provider, is_midjourney};
+use super::{Provider, curu, is_midjourney};
 use crate::backend::api_message;
 
 /// Direct Midjourney jobs always make this many images.
@@ -56,8 +56,27 @@ pub async fn submit(host: &ApiHost, creds: Option<&StorytellerCredentialSet>, ac
   match provider {
     Provider::Midjourney => submit_midjourney(host, creds, accounts, fields, image_urls).await,
     Provider::Fal => submit_fal(host, creds, accounts, fields, image_urls).await,
+    Provider::Curu => submit_curu(accounts, fields, image_urls).await,
     Provider::Artcraft => Err("ArtCraft generations go through OmniGen".into()),
   }
+}
+
+/// Starts a render at curu serve. It needs no ArtCraft account and makes no ArtCraft prompt record.
+async fn submit_curu(accounts: &ProviderAccounts, fields: &Map<String, Value>, image_urls: Vec<String>) -> Result<ProviderJob, SubmitError> {
+  if !image_urls.is_empty() {
+    return Err("curu does not take references from the hosted library".into());
+  }
+  if fields.get("image_batch_count").and_then(Value::as_u64).is_some_and(|n| n > 1) {
+    return Err("curu renders one image per job".into());
+  }
+  let request = curu::render_request(fields)?;
+  let client = match accounts.curu.client().await {
+    Ok(Some(client)) => client,
+    Ok(None) => return Err(SubmitError::NeedsAccount(Provider::Curu)),
+    Err(message) => return Err(SubmitError::Message(message)),
+  };
+  let job_id = client.submit_render(&request).await.map_err(|err| SubmitError::Message(format!("curu: {err}")))?;
+  Ok(new_job(Provider::Curu, fields, 1, job_id, None, None, None))
 }
 
 async fn submit_midjourney(host: &ApiHost, creds: Option<&StorytellerCredentialSet>, accounts: &ProviderAccounts, fields: &Map<String, Value>, image_urls: Vec<String>) -> Result<ProviderJob, SubmitError> {

@@ -1,9 +1,11 @@
 //! Generating through another provider (`ClassyModelSelector`'s "Select Provider"): Midjourney
-//! with the user's own account, or fal with their API key, instead of ArtCraft. Images only;
+//! with the user's own account, fal with their API key, or curu on the owner's own GPUs, instead
+//! of ArtCraft. Images only;
 //! video always runs on ArtCraft. Jobs are tracked here (they aren't ArtCraft jobs) and their
 //! results uploaded into the user's library, like the Tauri app.
 
 pub mod accounts;
+pub mod curu;
 pub mod jobs;
 pub mod submit;
 pub mod worker;
@@ -24,6 +26,8 @@ pub enum Provider {
   Artcraft,
   Midjourney,
   Fal,
+  /// The owner's own GPUs through curu serve; results stay in a local library.
+  Curu,
 }
 
 impl Provider {
@@ -33,6 +37,7 @@ impl Provider {
       Provider::Artcraft => "ArtCraft",
       Provider::Midjourney => "Midjourney",
       Provider::Fal => "FAL",
+      Provider::Curu => "curu",
     }
   }
 
@@ -42,6 +47,7 @@ impl Provider {
       Provider::Artcraft => "artcraft",
       Provider::Midjourney => "midjourney",
       Provider::Fal => "fal",
+      Provider::Curu => "curu",
     }
   }
 
@@ -53,6 +59,7 @@ impl Provider {
       "flux_1_dev" | "flux_1_schnell" | "nano_banana_2" | "nano_banana_pro" => &[Provider::Artcraft, Provider::Fal],
       "midjourney" => &[Provider::Midjourney, Provider::Artcraft],
       "midjourney_7" | "midjourney_7_niji" | "midjourney_8" => &[Provider::Artcraft, Provider::Midjourney],
+      id if id.starts_with(curu::MODEL_PREFIX) => &[Provider::Curu],
       _ => &[Provider::Artcraft],
     }
   }
@@ -96,6 +103,14 @@ mod tests {
     assert_eq!(Provider::for_model("seedream_4"), [Provider::Artcraft]);
     assert_eq!(Provider::resolve("seedream_4", Some(Provider::Fal)), Provider::Artcraft, "a pick the model can't use falls back");
     assert_eq!(Provider::resolve("flux_1_dev", Some(Provider::Fal)), Provider::Fal);
+  }
+
+  #[test]
+  fn a_curu_family_runs_only_on_curu() {
+    assert_eq!(Provider::for_model("curu:flux2"), [Provider::Curu]);
+    assert_eq!(Provider::resolve("curu:sdxl", Some(Provider::Artcraft)), Provider::Curu);
+    assert!(!Provider::for_model("flux_1_dev").contains(&Provider::Curu), "an ArtCraft model never goes to curu");
+    assert_eq!(Provider::Curu.label(), "curu");
   }
 
   #[test]
