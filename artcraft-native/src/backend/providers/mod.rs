@@ -100,6 +100,14 @@ mod tests {
   }
 
   #[test]
+  fn a_curu_family_runs_only_on_curu() {
+    assert_eq!(Provider::for_model("curu:flux2"), [Provider::Curu]);
+    assert_eq!(Provider::resolve("curu:sdxl", Some(Provider::Artcraft)), Provider::Curu);
+    assert!(!Provider::for_model("flux_1_dev").contains(&Provider::Curu), "an ArtCraft model never goes to curu");
+    assert_eq!(Provider::Curu.label(), "curu");
+  }
+
+  #[test]
   fn direct_midjourney_makes_four_images_without_options() {
     let model = ModelInfo { id: "midjourney_7".into(), batch_sizes: vec![1, 2, 4], batch_default: 1, image_refs_max: 1, resolutions: vec!["one_k".into()], aspect_ratios: vec!["square".into()], ..Default::default() };
     let direct = Provider::Midjourney.adapt(&model);
